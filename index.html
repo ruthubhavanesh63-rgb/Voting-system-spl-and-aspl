@@ -1,0 +1,240 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Live Mobile Voting System</title>
+    <!-- Firebase SDKs -->
+    <script src="https://www.gstatic.com/firebasejs/9.22.1/firebase-app-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/9.22.1/firebase-database-compat.js"></script>
+
+    <style>
+        :root { --primary: #2563eb; --bg: #f8fafc; --card: #ffffff; }
+        body { font-family: system-ui, sans-serif; background: var(--bg); margin: 0; padding: 16px; display: flex; justify-content: center; }
+        .container { width: 100%; max-width: 480px; }
+        .card { background: var(--card); border-radius: 12px; padding: 20px; margin-bottom: 16px; box-shadow: 0 4px 6px rgba(0,0,0,0.05); }
+        h2, h3 { margin-top: 0; color: #0f172a; }
+        input, select, button { width: 100%; padding: 12px; margin: 8px 0; border-radius: 8px; border: 1px solid #cbd5e1; font-size: 16px; box-sizing: border-box; }
+        button { background: var(--primary); color: white; border: none; font-weight: bold; cursor: pointer; }
+        button:hover { opacity: 0.9; }
+        .btn-secondary { background: #64748b; }
+        .btn-danger { background: #ef4444; }
+        .option { display: flex; align-items: center; background: #f1f5f9; padding: 12px; border-radius: 8px; margin-bottom: 8px; cursor: pointer; }
+        .option input { width: auto; margin-right: 12px; }
+        .hidden { display: none; }
+        .alert { padding: 12px; border-radius: 8px; text-align: center; font-weight: bold; margin-bottom: 12px; }
+        .success { background: #dcfce7; color: #166534; }
+        .error { background: #fee2e2; color: #991b1b; }
+        .nav-tabs { display: flex; gap: 8px; margin-bottom: 16px; }
+        .nav-tabs button { flex: 1; }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <header style="text-align: center; margin-bottom: 16px;">
+        <h2> SPL & ASPL Voting Portal</h2>
+    </header>
+
+    <div class="nav-tabs">
+        <button onclick="switchTab('voterTab')">Voter Portal</button>
+        <button onclick="switchTab('adminTab')" class="btn-secondary">Admin Panel</button>
+    </div>
+
+    <div id="statusAlert" class="alert hidden"></div>
+
+    <!-- VOTER INTERFACE -->
+    <div id="voterTab" class="card">
+        <h3>Cast Your Ballot</h3>
+        <form id="voteForm" onsubmit="submitVote(event)">
+            <label><b>Student ID / Roll Number:</b></label>
+            <input type="text" id="studentId" placeholder="e.g. STU101" required>
+
+            <h3>Select SPL (School Pupil Leader)</h3>
+            <div id="splOptions">Loading candidates...</div>
+
+            <h3>Select ASPL (Assistant SPL)</h3>
+            <div id="asplOptions">Loading candidates...</div>
+
+            <button type="submit" id="submitBtn">Submit Vote</button>
+        </form>
+    </div>
+
+    <!-- ADMIN DASHBOARD -->
+    <div id="adminTab" class="card hidden">
+        <h3>Admin Controls</h3>
+        <div id="adminAuth">
+            <input type="password" id="adminPass" placeholder="Enter Admin Password">
+            <button onclick="verifyAdmin()">Login</button>
+        </div>
+
+        <div id="adminControls" class="hidden">
+            <h4>Add Candidate</h4>
+            <select id="candCategory">
+                <option value="SPL">SPL</option>
+                <option value="ASPL">ASPL</option>
+            </select>
+            <input type="text" id="candName" placeholder="Candidate Full Name">
+            <button onclick="addCandidate()">Add Candidate</button>
+
+            <hr style="margin: 20px 0; border: 0; border-top: 1px solid #cbd5e1;">
+
+            <h3>Live Results</h3>
+            <div id="liveResults">Loading live tally...</div>
+
+            <hr style="margin: 20px 0; border: 0; border-top: 1px solid #cbd5e1;">
+            <button onclick="resetElection()" class="btn-danger"> Reset Election</button>
+        </div>
+    </div>
+</div>
+
+<script>
+    // --- Public Demo Firebase Realtime Config ---
+    const firebaseConfig = {
+        databaseURL: "https://spl-aspl-voting-default-rtdb.firebaseio.com/"
+    };
+
+    firebase.initializeApp(firebaseConfig);
+    const db = firebase.database();
+
+    let candidatesData = { SPL: {}, ASPL: {} };
+    let votedStudentsData = [];
+
+    // --- UI Helpers ---
+    function showAlert(msg, isSuccess = true) {
+        const box = document.getElementById('statusAlert');
+        box.textContent = msg;
+        box.className = `alert ${isSuccess ? 'success' : 'error'}`;
+        box.classList.remove('hidden');
+        setTimeout(() => box.classList.add('hidden'), 4000);
+    }
+
+    function switchTab(tabId) {
+        document.getElementById('voterTab').classList.add('hidden');
+        document.getElementById('adminTab').classList.add('hidden');
+        document.getElementById(tabId).classList.remove('hidden');
+    }
+
+    // --- Realtime Data Synchronization ---
+    db.ref('election').on('value', (snapshot) => {
+        const data = snapshot.val() || {};
+        candidatesData = data.candidates || { 
+            SPL: { "Alex Turner": 0, "Samantha Ray": 0 }, 
+            ASPL: { "David Miller": 0, "Emma Watson": 0 } 
+        };
+        votedStudentsData = data.votedStudents || [];
+
+        renderVoterForm();
+        renderResults();
+    });
+
+    // --- Voter Functions ---
+    function renderVoterForm() {
+        ['SPL', 'ASPL'].forEach(role => {
+            const container = document.getElementById(`${role.toLowerCase()}Options`);
+            container.innerHTML = '';
+            const list = Object.keys(candidatesData[role] || {});
+
+            if (list.length === 0) {
+                container.innerHTML = '<small>No candidates registered yet.</small>';
+                return;
+            }
+
+            list.forEach((name, i) => {
+                container.innerHTML += `
+                    <label class="option">
+                        <input type="radio" name="${role}" value="${name}" ${i === 0 ? 'checked' : ''}>
+                        ${name}
+                    </label>`;
+            });
+        });
+    }
+
+    function submitVote(e) {
+        e.preventDefault();
+        const studentId = document.getElementById('studentId').value.trim().toUpperCase();
+
+        if (!studentId) return showAlert('Please enter a valid Student ID', false);
+
+        if (votedStudentsData.includes(studentId)) {
+            return showAlert(`Student ID "${studentId}" has already cast a vote!`, false);
+        }
+
+        const spl = document.querySelector('input[name="SPL"]:checked')?.value;
+        const aspl = document.querySelector('input[name="ASPL"]:checked')?.value;
+
+        if (spl) candidatesData.SPL[spl] = (candidatesData.SPL[spl] || 0) + 1;
+        if (aspl) candidatesData.ASPL[aspl] = (candidatesData.ASPL[aspl] || 0) + 1;
+        
+        votedStudentsData.push(studentId);
+
+        // Sync updates instantly to the Firebase cloud
+        db.ref('election').set({
+            candidates: candidatesData,
+            votedStudents: votedStudentsData
+        }).then(() => {
+            showAlert(' Vote cast successfully!');
+            document.getElementById('voteForm').reset();
+            renderVoterForm();
+        }).catch(err => {
+            showAlert('Error submitting vote: ' + err.message, false);
+        });
+    }
+
+    // --- Admin Functions ---
+    function verifyAdmin() {
+        const pass = document.getElementById('adminPass').value;
+        if (pass === 'admin123') {
+            document.getElementById('adminAuth').classList.add('hidden');
+            document.getElementById('adminControls').classList.remove('hidden');
+        } else {
+            showAlert('Incorrect password! (Default: admin123)', false);
+        }
+    }
+
+    function addCandidate() {
+        const category = document.getElementById('candCategory').value;
+        const name = document.getElementById('candName').value.trim();
+
+        if (!name) return showAlert('Enter candidate name', false);
+
+        if (!candidatesData[category]) candidatesData[category] = {};
+        candidatesData[category][name] = 0;
+
+        db.ref('election/candidates').set(candidatesData).then(() => {
+            showAlert(`Added ${name} to ${category}`);
+            document.getElementById('candName').value = '';
+        });
+    }
+
+    function renderResults() {
+        const container = document.getElementById('liveResults');
+        container.innerHTML = '';
+
+        ['SPL', 'ASPL'].forEach(role => {
+            container.innerHTML += `<h4>${role} Tally</h4>`;
+            const list = Object.entries(candidatesData[role] || {}).sort((a,b) => b[1] - a[1]);
+            
+            if (list.length === 0) {
+                container.innerHTML += '<p><small>No candidates available.</small></p>';
+            } else {
+                list.forEach(([name, votes]) => {
+                    container.innerHTML += `<p> <b>${name}</b>: ${votes} votes</p>`;
+                });
+            }
+        });
+
+        container.innerHTML += `<p><b>Total Ballots Cast:</b> ${votedStudentsData.length}</p>`;
+    }
+
+    function resetElection() {
+        if (confirm('Are you sure you want to clear all candidates and votes?')) {
+            db.ref('election').set({
+                candidates: { SPL: {}, ASPL: {} },
+                votedStudents: []
+            }).then(() => showAlert('Election data completely reset!'));
+        }
+    }
+</script>
+</body>
+</html>
